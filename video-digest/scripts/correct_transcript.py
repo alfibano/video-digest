@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 CHUNK_SIZE = 40
+MALFORMED_RETRY_LIMIT = 2
 PROMPT_VERSION = "asr-correction-v1"
 SYSTEM_PROMPT = (
     "You fix automatic speech-recognition errors in a transcript. Correct only words that were misheard: "
@@ -850,26 +851,58 @@ def _consent_decision(state: CorrectionStage, settings: CorrectionSettings
     return None, error
 
 
-def _run_chunk(run: ChunkRun, chunk: tuple[int, list[CorrectionInput]]) -> tuple[
-        int, list[CorrectedSegment], TokenUsage, float | None, FailureCategory | None]:
-    first_id, items = chunk
+def _request_chunk(run: ChunkRun, items: list[CorrectionInput], first_id: int) -> ProviderResult:
+    expected_ids = list(range(first_id, first_id + len(items)))
     try:
         response = run.client.correct(model=run.model, system_prompt=SYSTEM_PROMPT,
                                       user_prompt=build_chunk_prompt(run.context, items, first_id),
                                       invocation=run.invocation)
         outcome = _provider_result(response)
-        if not outcome.refusal and is_prose_refusal(outcome.text, list(range(first_id, first_id + len(items)))):
-            outcome = ProviderResult(outcome.text, refusal=True, usage=outcome.usage,
-                                     reported_cost_usd=outcome.reported_cost_usd)
+        if not outcome.refusal and is_prose_refusal(outcome.text, expected_ids):
+            return ProviderResult(outcome.text, refusal=True, usage=outcome.usage,
+                                  reported_cost_usd=outcome.reported_cost_usd)
+        return outcome
     except Exception as error:  # Any provider failure must fall back to the original chunk.
         print(f"correction provider failure: {type(error).__name__}", file=sys.stderr)
-        outcome = _failure_result(error)
-    category = outcome.failure_category or (FailureCategory.PROVIDER if outcome.error else None)
-    rows = [CorrectedSegment(row.start, row.end, row.original_text, row.corrected_text, row.status,
+        return _failure_result(error)
+
+
+def _add_usage(left: TokenUsage, right: TokenUsage) -> TokenUsage:
+    fields = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens", "total_tokens")
+    return TokenUsage(*(getattr(left, field) + getattr(right, field) for field in fields))
+
+
+def _is_malformed(outcome: ProviderResult, expected_ids: Sequence[int]) -> bool:
+    return (not outcome.refusal and not outcome.error
+            and parse_numbered_lines(outcome.text, expected_ids) is None)
+
+
+def _chunk_rows(items: list[CorrectionInput], outcome: ProviderResult, first_id: int
+                ) -> list[CorrectedSegment]:
+    return [CorrectedSegment(row.start, row.end, row.original_text, row.corrected_text, row.status,
                              outcome.reported_provider, outcome.reported_model)
             for row in correct_chunk(items, outcome, first_id=first_id)]
-    return (first_id, rows, outcome.usage,
-            outcome.reported_cost_usd, category)
+
+
+def _run_chunk(run: ChunkRun, chunk: tuple[int, list[CorrectionInput]]) -> tuple[
+        int, list[CorrectedSegment], TokenUsage, float | None, FailureCategory | None]:
+    first_id, items = chunk
+    usage, cost, cost_complete = TokenUsage(), 0.0, True
+    expected_ids = list(range(first_id, first_id + len(items)))
+    for retry in range(MALFORMED_RETRY_LIMIT + 1):
+        outcome = _request_chunk(run, items, first_id)
+        usage = _add_usage(usage, outcome.usage)
+        cost_complete, cost = _accumulate_cost(cost, cost_complete, outcome.reported_cost_usd)
+        if not _is_malformed(outcome, expected_ids) or retry == MALFORMED_RETRY_LIMIT:
+            break
+        print(f"correction retry: chunk lines {first_id}-{expected_ids[-1]} malformed, "
+              f"attempt {retry + 1}/{MALFORMED_RETRY_LIMIT}", file=sys.stderr)
+    category = outcome.failure_category or (FailureCategory.PROVIDER if outcome.error else None)
+    return first_id, _chunk_rows(items, outcome, first_id), usage, cost if cost_complete else None, category
+
+
+def _accumulate_cost(total: float, complete: bool, reported: float | None) -> tuple[bool, float]:
+    return (complete and reported is not None, total + (reported or 0.0))
 
 
 def _collect_chunks(run: ChunkRun, chunks: Sequence[tuple[int, list[CorrectionInput]]]

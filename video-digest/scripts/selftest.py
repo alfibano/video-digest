@@ -22,8 +22,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_CHECKS=148
-FULL_CHECKS=150
+DEFAULT_CHECKS=149
+FULL_CHECKS=151
 CHILD_OUTPUT: list[str] = []
 LAST_EXTRACT_OUTPUT = ""
 CHECK_OUTPUTS: dict[str, str] = {}
@@ -2631,6 +2631,52 @@ def check_correction_safe_fallbacks() -> bool:
             and [item.corrected_text for item in malformed] == [item.text for item in originals])
 
 
+def check_correction_retries_malformed_chunks() -> bool:
+    import correct_transcript as correction
+    class ScriptedClient:
+        def __init__(self, responses):
+            self.responses, self.calls = list(responses), 0
+        def correct(self, **kwargs):
+            response = self.responses[self.calls]
+            self.calls += 1
+            return response
+    item = correction.CorrectionInput(0, 1, "same words")
+    items = [item, correction.CorrectionInput(1, 2, "same words")]
+    usage = correction.TokenUsage
+    malformed = correction.ProviderResult("bad", usage=usage(1, 2, 3, 4, 5), reported_cost_usd=0.1)
+    valid = correction.ProviderResult("1\tsame words\n2\tsame words",
+                                      usage=usage(5, 6, 7, 8, 9), reported_cost_usd=0.2)
+    client = ScriptedClient([malformed, valid])
+    first_id, rows, totals, cost, _ = correction._run_chunk(
+        correction.ChunkRun(client, "fake", ""), (1, items))
+    success = (first_id == 1 and client.calls == 2 and len(rows) == 2
+               and all(row.status == "unchanged" for row in rows)
+               and totals == usage(6, 8, 10, 12, 14) and abs(cost - 0.3) < 1e-9)
+    always = ScriptedClient([malformed] * 3)
+    retry_output = io.StringIO()
+    with contextlib.redirect_stderr(retry_output):
+        _, kept, totals, cost, _ = correction._run_chunk(
+            correction.ChunkRun(always, "fake", ""), (1, items))
+    notices = retry_output.getvalue().splitlines()
+    exhausted = (always.calls == 3 and len(kept) == 2
+                 and all(row.status == "fallback_malformed" and row.corrected_text == row.original_text
+                         for row in kept)
+                 and totals == usage(3, 6, 9, 12, 15) and abs(cost - 0.3) < 1e-9
+                 and notices == ["correction retry: chunk lines 1-2 malformed, attempt 1/2",
+                                 "correction retry: chunk lines 1-2 malformed, attempt 2/2"])
+    unknown_cost = ScriptedClient([correction.ProviderResult("bad"), valid])
+    _, _, _, missing_cost, _ = correction._run_chunk(
+        correction.ChunkRun(unknown_cost, "fake", ""), (1, [item]))
+    one_call = []
+    for response in (correction.ProviderResult(None, refusal=True),
+                     correction.ProviderResult(None, error=True)):
+        client = ScriptedClient([response])
+        _, rows, _, _, _ = correction._run_chunk(correction.ChunkRun(client, "fake", ""), (1, [item]))
+        one_call.append(client.calls == 1 and rows[0].status in {
+            "fallback_refusal", "fallback_provider_error"})
+    return success and exhausted and missing_cost is None and all(one_call)
+
+
 def check_correction_shared_helpers_and_speech_reader() -> bool:
     from bundle import SpeechSource, read_speech_segments
     from tools import media_source_kind, same_video
@@ -3141,15 +3187,19 @@ def check_low_cost_first_chunk_fallback_is_bounded_and_selective() -> bool:
     correction._correct_chunks(down_run, one)
     non_switch = []
     for response in (correction.ProviderResult(None, refusal=True),
-                     correction.ProviderResult("bad numbered output"),
                      correction.ProviderResult(None, error=True, failure_category=correction.FailureCategory.PROVIDER)):
         client = ScriptedClient(response, correction.ProviderResult("1\tsame words"))
         result = correction._correct_chunks(correction.ChunkRun(client, "cheap", "", fallback=fallback_target), one)
         non_switch.append(result[-1] is None and client.models == ["cheap"])
+    malformed = ScriptedClient(correction.ProviderResult("bad numbered output"),
+                               correction.ProviderResult("1\tsame words"))
+    malformed_result = correction._correct_chunks(
+        correction.ChunkRun(malformed, "cheap", "", fallback=fallback_target), one)
+    malformed_retried = malformed.models == ["cheap", "cheap"] and malformed_result[-1] is None
     return (primary and unavailable.models == ["cheap", "session"]
             and unavailable_result[-1]["reason"] == "model-unavailable"
             and succeeds.models == ["cheap"] and success_result[-1] is None
-            and default_down.models == ["cheap", "session"] and all(non_switch))
+            and default_down.models == ["cheap", "session"] and all(non_switch) and malformed_retried)
 
 
 def check_selection_notice_precedes_calls_and_omits_secrets() -> bool:
@@ -3399,10 +3449,10 @@ def check_v070_multilingual_documentation_contract() -> bool:
     )
     release_contract = (
         release.startswith("# Release notes — Video Digest (formerly video-analysis)\n\n"
-                           "## v0.7.0 — 2026-11-28 — Video Digest")
+                           "## v0.7.1 — 2026-11-28 — automatic retry of malformed correction chunks")
         and all(term in release for term in (
             "VIDEO_DIGEST_*", "VIDEO_ANALYSIS_*", "primary value takes precedence",
-            "DEFAULT_CHECKS=148", "FULL_CHECKS=150"))
+            "DEFAULT_CHECKS=149", "FULL_CHECKS=151", "40 sentences"))
         and "openclaw" in release.lower()
     )
     comments = all(term in docs for term in ("--comments 0", "commenter identity", "without names"))
@@ -4049,6 +4099,8 @@ def main() -> int:
             "correction guard rejects paraphrase and omission", check_correction_guards)
         checks["correction refusal and malformed chunks keep originals"] = run_check(
             "correction refusal and malformed chunks keep originals", check_correction_safe_fallbacks)
+        checks["correction retries malformed chunks"] = run_check(
+            "correction retries malformed chunks", check_correction_retries_malformed_chunks)
         checks["correction DRY shared source and speech helpers"] = run_check(
             "correction DRY shared source and speech helpers", check_correction_shared_helpers_and_speech_reader)
         checks["correction runtime helpers are shared"] = run_check(
@@ -4099,8 +4151,8 @@ def main() -> int:
             "analyze_video forwards explicit host", check_analyze_video_forwards_explicit_host)
         checks["correction consent EOF and noninteractive stdout exit 4"] = run_check(
             "correction consent EOF and noninteractive stdout exit 4", check_consent_eof_and_noninteractive_stdout_exit_4)
-        checks["v0.7.0 multilingual README and release contract"] = run_check(
-            "v0.7.0 multilingual README and release contract",
+        checks["v0.7.1 multilingual README and release contract"] = run_check(
+            "v0.7.1 multilingual README and release contract",
             check_v070_multilingual_documentation_contract)
         checks["analyze_video correction order and flags"] = run_check(
             "analyze_video correction order and flags", check_analyze_video_correction_order_and_flags)

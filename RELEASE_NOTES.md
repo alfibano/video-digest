@@ -1,5 +1,20 @@
 # Release notes — Video Digest (formerly video-analysis)
 
+## v0.7.1 — 2026-11-28 — automatic retry of malformed correction chunks
+
+### Changed
+- Transcript correction retries malformed chunk answers automatically, up to two retries (three
+  requests total). Usage and reported cost include every attempt; refusal and provider errors remain
+  single-call outcomes.
+
+### Fixed
+- A malformed response for a 40-line chunk had left all 40 sentences uncorrected. The original text
+  is now kept only after both retries also return malformed output.
+
+### Measured
+- Default self-test: `DEFAULT_CHECKS=149` (149 rows, 0 failed). `--full`:
+  `FULL_CHECKS=151` (151 passed, 0 failed).
+
 ## v0.7.0 — 2026-11-28 — Video Digest
 
 ### Changed

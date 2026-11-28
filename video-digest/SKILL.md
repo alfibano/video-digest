@@ -54,9 +54,11 @@ correction starts, stderr shows `AI selection:` with host, model (or `host defau
 
 Only the first low-cost chunk can trigger one-time reachability fallback to the host session default.
 Stderr then shows one `AI fallback:` notice, and that chunk plus the remaining chunks use the default.
-Refusal, malformed output, validation failure, and other provider errors do not trigger this
-fallback. Local media requires consent whenever correction's selected provider is remote, unless
-the user has already granted consent or the command includes `--allow-remote-ai` after consent.
+A malformed chunk answer is retried automatically up to 2 times before the original text is kept.
+Refusals and provider errors are not retried. Refusal, malformed output, validation failure, and
+other provider errors do not trigger this model fallback. Local media requires consent whenever
+correction's selected provider is remote, unless the user has already granted consent or the
+command includes `--allow-remote-ai` after consent.
 EOF or noninteractive output denies consent with exit 4.
 
 Host locality applies only when the selected provider is that host provider. An OpenAI or local SDK

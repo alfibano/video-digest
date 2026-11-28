@@ -63,6 +63,7 @@ A real URL run is explicit with `--network URL`. The default self-test makes zer
 | correction contract parses exact numbered lines | response IDs are complete, unique, and have no extra prose |
 | correction guard rejects paraphrase and omission | unsafe edits keep the original text |
 | correction refusal and malformed chunks keep originals | refusal and malformed output safely fall back |
+| correction retries malformed chunks | malformed answers retry up to twice; usage/cost totals include attempts and refusal/provider errors stay single-call |
 | correction DRY shared source and speech helpers | correction and bundle use the same source selection and normalization |
 | correction consent matrix blocks before provider call | remote correction for local media requires consent; URL and declared local endpoints do not |
 | correction skip modes stay offline | opt-out and missing remote API key skip without constructing a provider |
@@ -107,13 +108,13 @@ not required because ZIP metadata and relationship ordering vary.
 | Setup | `setup maps docx import to python-docx` |
 | Extraction | `key-sheet pages reuse matching contact sheets and are indexed`; verifies ordered page reuse and SHA-256 uniqueness across `keysheets/` and `sheets/` |
 | Cleanup | `selftest cleanup removes tracked folders and refuses outside paths`; verifies nested owned folders under a `TemporaryDirectory` are removed and an outside path triggers the guard |
-| Documentation | `v0.7.0 multilingual README and release contract` |
+| Documentation | `v0.7.1 multilingual README and release contract` |
 
 The check named `default DOCX render has ordered content images and properties` also verifies that
 built-in-template hyperlink runs have visible formatting when no `Hyperlink` character style exists.
 Source links must match `bundle.json` and use a safe HTTP(S) URL; unsafe values remain plain text.
-Measured release totals: `DEFAULT_CHECKS=148` (148 rows, 0 failed); `--full`:
-`FULL_CHECKS=150` (150 passed, 0 failed, with the cached Whisper model).
+Measured release totals: `DEFAULT_CHECKS=149` (149 rows, 0 failed); `--full`:
+`FULL_CHECKS=151` (151 passed, 0 failed, with the cached Whisper model).
 New v0.6.5 offline checks are named exactly: caption language expansion and fetch resume are lossless; usable captions create transcript and force-Whisper bypasses them; automatic caption transcript remains correctable; Whisper CUDA success records actual device; Whisper load failure falls back to CPU; Whisper iteration failure discards partial and falls back; CUDA PATH helper prepends existing NVIDIA bins once; setup installs GPU speech libraries only with a GPU; legacy extraction manifest resumes with default transcribe and device; contact sheets are opt-in and resume from completed frames; analyze_video forwards contact sheets only to extraction.
 
 The current environment and pipeline checks are named exactly: `VIDEO_DIGEST environment names

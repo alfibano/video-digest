@@ -135,7 +135,7 @@ La corrección remota de la transcripción envía el texto transcrito y contexto
 
 ## Estado
 
-v0.7.0 midió `DEFAULT_CHECKS=148` (148 filas, 0 fallidas) y `FULL_CHECKS=150` (150 superadas,
+v0.7.1 midió `DEFAULT_CHECKS=149` (149 filas, 0 fallidas) y `FULL_CHECKS=151` (151 superadas,
 0 fallidas). Consulta las [notas de la versión](RELEASE_NOTES.md).
 
 ## Licencia

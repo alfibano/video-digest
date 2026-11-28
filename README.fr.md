@@ -135,7 +135,7 @@ La correction distante envoie le texte transcrit et un contexte vidéo limité, 
 
 ## Statut
 
-v0.7.0 a mesuré `DEFAULT_CHECKS=148` (148 lignes, 0 échec) et `FULL_CHECKS=150` (150 réussis,
+v0.7.1 a mesuré `DEFAULT_CHECKS=149` (149 lignes, 0 échec) et `FULL_CHECKS=151` (151 réussis,
 0 échec). Voir les [notes de version](RELEASE_NOTES.md).
 
 ## Licence
