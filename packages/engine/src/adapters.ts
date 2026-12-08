@@ -47,7 +47,7 @@ export interface YtDlpAdapter {
   inspect(url: string): Promise<YtDlpInfo>;
   download(request: FetchRequest, sink: ProgressSink): Promise<FetchArtifacts>;
   fetchSubtitles(request: SubtitleFetchRequest): Promise<SubtitleFetchResult>;
-  fetchComments(request: CommentFetchRequest): Promise<SanitizedComment[]>;
+  fetchComments(request: CommentFetchRequest): Promise<unknown[]>;
 }
 
 export interface FfmpegAdapter {

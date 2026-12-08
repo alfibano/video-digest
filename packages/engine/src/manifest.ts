@@ -5,7 +5,13 @@ import type { WorkItem } from './layout.ts';
 import type { SourceIdentity } from './identity.ts';
 import { encodeLfUtf8 } from './text.ts';
 
-type StageRecord = { status: 'running' | 'done'; params: Record<string, unknown>; outputs: string[] };
+export type StageStatus = 'running' | 'done' | 'disabled' | 'unavailable';
+export type StageRecord = {
+  status: StageStatus;
+  params: Record<string, unknown>;
+  outputs: string[];
+  details?: Record<string, unknown>;
+};
 type ManifestDocument = { schema_version: 1; source: SourceIdentity; stages: Record<string, StageRecord> };
 export type ResumeDecision = { resume: boolean };
 
@@ -70,6 +76,24 @@ export class ManifestStore {
     await this.save();
   }
 
+  getStage(stage: string): Readonly<StageRecord> | undefined {
+    return this.manifest.stages[stage];
+  }
+
+  async recordOutcome(
+    stage: string,
+    status: Exclude<StageStatus, 'running'>,
+    params: Record<string, unknown>,
+    outputs: readonly string[],
+    details: Record<string, unknown>,
+  ): Promise<void> {
+    this.manifest.stages[stage] = {
+      status, params: structuredClone(params), outputs: outputs.map(assertRelativeArtifactPath),
+      ...(Object.keys(details).length > 0 ? { details: structuredClone(details) } : {}),
+    };
+    await this.save();
+  }
+
   private async save(): Promise<void> {
     await writeFile(this.filePath, encodeLfUtf8(`${JSON.stringify(this.manifest, null, 2)}\n`));
   }
@@ -115,9 +139,10 @@ function isSourceIdentity(value: unknown): value is SourceIdentity {
 
 function isStageRecord(value: unknown): value is StageRecord {
   if (typeof value !== 'object' || value === null || !('status' in value) ||
-    (value.status !== 'running' && value.status !== 'done') || !('params' in value) ||
+    !['running', 'done', 'disabled', 'unavailable'].includes(String(value.status)) || !('params' in value) ||
     typeof value.params !== 'object' || value.params === null || !('outputs' in value) ||
     !Array.isArray(value.outputs) || !value.outputs.every((path) => typeof path === 'string')) return false;
+  if ('details' in value && (typeof value.details !== 'object' || value.details === null || Array.isArray(value.details))) return false;
   try {
     value.outputs.forEach((path) => assertRelativeArtifactPath(path));
   } catch {

@@ -1,5 +1,6 @@
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { FetchArtifacts, FetchRequest, YtDlpAdapter, YtDlpInfo } from './adapters.ts';
+import type { FetchArtifacts, FetchRequest, SanitizedComment, YtDlpAdapter, YtDlpInfo } from './adapters.ts';
 import { safeVideoStem } from './layout.ts';
 import type { ManifestStore } from './manifest.ts';
 import { normalizeMetadata } from './metadata.ts';
@@ -23,6 +24,97 @@ export type FetchVideoDependencies = {
   workDir: string;
   manifest: ManifestStore;
 };
+export type FetchCommentsRequest = { url: string; limit: number };
+export type FetchCommentsDependencies = {
+  ytdlp: YtDlpAdapter;
+  workDir: string;
+  manifest: ManifestStore;
+};
+
+const MAX_COMMENTS = 100;
+
+export function sanitizeComments(info: YtDlpInfo, limit: number): SanitizedComment[] {
+  if (!Number.isInteger(limit) || limit < 0 || limit > MAX_COMMENTS) return [];
+  if (limit === 0 || !Array.isArray(info.comments)) return [];
+  const clean: SanitizedComment[] = [];
+  for (const candidate of info.comments) {
+    if (!isRecord(candidate) || candidate.parent !== 'root' || typeof candidate.text !== 'string' || !candidate.text.trim()) continue;
+    clean.push({ text: candidate.text.trim(), like_count: cleanCount(candidate.like_count),
+      timestamp: cleanTimestamp(candidate.timestamp), is_pinned: Boolean(candidate.is_pinned),
+      reply_count: cleanCount(candidate.reply_count) });
+    if (clean.length >= limit) break;
+  }
+  return clean;
+}
+
+export async function fetchComments(
+  request: FetchCommentsRequest,
+  deps: FetchCommentsDependencies,
+): Promise<StageResult<{ count: number; status: 'done' | 'disabled' | 'unavailable' }>> {
+  if (!Number.isInteger(request.limit) || request.limit < 0 || request.limit > MAX_COMMENTS) {
+    return { exitCode: 2, error: 'Comment limit must be between 0 and 100' };
+  }
+  const params = { limit: request.limit, sort: 'top' };
+  const artifact = join(deps.workDir, 'comments.json');
+  const prior = deps.manifest.getStage('comments');
+  if (prior && !sameParams(prior.params, params) && await fileExists(artifact)) {
+    return { exitCode: 3, error: 'Comment limit conflicts with existing comments.json' };
+  }
+  if (prior && sameParams(prior.params, params) &&
+      (prior.status === 'done' || prior.status === 'disabled')) {
+    const count = typeof prior.details?.count === 'number' ? prior.details.count : 0;
+    return { exitCode: 0, value: { count, status: prior.status } };
+  }
+  if (request.limit === 0) {
+    await deps.manifest.recordOutcome('comments', 'disabled', params, [], { count: 0 });
+    return { exitCode: 0, value: { count: 0, status: 'disabled' } };
+  }
+  return fetchCommentsFromAdapter(request, deps, params, artifact);
+}
+
+async function fetchCommentsFromAdapter(
+  request: FetchCommentsRequest,
+  deps: FetchCommentsDependencies,
+  params: Record<string, unknown>,
+  artifact: string,
+): Promise<StageResult<{ count: number; status: 'done' | 'unavailable' }>> {
+  try {
+    const rawComments = await deps.ytdlp.fetchComments({ url: request.url, limit: request.limit, sort: 'top' });
+    const comments = sanitizeComments({ comments: rawComments }, request.limit);
+    await writeJsonText(artifact, comments);
+    await deps.manifest.recordOutcome('comments', 'done', params, ['comments.json'], { count: comments.length });
+    return { exitCode: 0, value: { count: comments.length, status: 'done' } };
+  } catch (error: unknown) {
+    const reason = (error instanceof Error ? error.message : 'Comment fetch failed').replace(/\s+/g, ' ').slice(0, 160);
+    try { await deps.manifest.recordOutcome('comments', 'unavailable', params, [], { count: 0, reason }); }
+    catch (manifestError: unknown) { return failure(manifestError); }
+    return { exitCode: 0, value: { count: 0, status: 'unavailable' } };
+  }
+}
+
+function cleanCount(value: unknown): number {
+  if (typeof value === 'boolean') return 0;
+  const count = typeof value === 'number' || typeof value === 'string' ? Number(value) : 0;
+  return Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+}
+
+function cleanTimestamp(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  const timestamp = typeof value === 'boolean' ? Number(value) : Number(value);
+  return Number.isInteger(timestamp) ? timestamp : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function sameParams(first: Record<string, unknown>, second: Record<string, unknown>): boolean {
+  return first.limit === second.limit && first.sort === second.sort;
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  try { await access(path); return true; } catch { return false; }
+}
 
 const SPONSOR_BLOCK_CATEGORIES = [
   'sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'music_offtopic', 'filler',
