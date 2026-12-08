@@ -1,0 +1,16 @@
+{
+  "name": "video-digest",
+  "version": "0.8.0",
+  "type": "module",
+  "bin": {
+    "video-digest": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --pretty false"
+  },
+  "dependencies": {
+    "@video-digest/engine": "0.8.0",
+    "commander": "13.0.0"
+  }
+}

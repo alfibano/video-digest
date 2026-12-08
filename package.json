@@ -1,0 +1,28 @@
+{
+  "name": "video-digest-workspace",
+  "version": "0.8.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@10.9.2",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "workspaces": [
+    "packages/engine",
+    "packages/cli"
+  ],
+  "scripts": {
+    "build": "tsc -b packages/engine packages/cli",
+    "typecheck": "tsc -b --pretty false packages/engine packages/cli",
+    "lint": "eslint .",
+    "test": "node --experimental-strip-types --test"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.17.0",
+    "@types/node": "22.10.5",
+    "eslint": "9.17.0",
+    "globals": "15.14.0",
+    "typescript": "5.7.3",
+    "typescript-eslint": "8.19.1"
+  }
+}

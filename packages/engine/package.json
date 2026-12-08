@@ -1,0 +1,25 @@
+{
+  "name": "@video-digest/engine",
+  "version": "0.8.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --pretty false"
+  },
+  "dependencies": {
+    "@gutenye/ocr-node": "1.4.9",
+    "docx": "9.1.1",
+    "extract-zip": "2.0.1",
+    "fflate": "0.8.2",
+    "trash": "10.1.1"
+  }
+}
