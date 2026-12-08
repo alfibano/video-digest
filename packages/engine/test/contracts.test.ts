@@ -44,6 +44,7 @@ test('packageVersions_DeclaredDependencies_ExpectedExactPins', async () => {
     docx: '9.1.1',
     'extract-zip': '2.0.1',
     fflate: '0.8.2',
+    sharp: '0.34.5',
     trash: '10.1.1',
   });
   assert.deepEqual(cli.dependencies, {
