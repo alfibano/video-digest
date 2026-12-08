@@ -1,11 +1,14 @@
 export { ExitCode, isSupportedNode } from './contracts.ts';
 export type {
   AudioRequest, CommentFetchRequest, CorrectionPrompt, CorrectionProvider, ExactFrameRequest,
-  FetchArtifacts, FetchRequest, FfmpegAdapter, FrameStreamRequest, MediaProbe, OcrAdapter,
+  CompositeJpegLayer, CompositeJpegRequest, DecodedRgbImage, FetchArtifacts, FetchRequest, FfmpegAdapter,
+  FrameStreamRequest, ImageCodec, ImageInfo, MediaProbe, OcrAdapter,
   OcrLine, ProcessFailure, ProcessResult, ProcessRunner, ProcessSpec, ProgressEvent, ProgressSink, RawFrame,
+  ResizeJpegRequest,
   SanitizedComment, SubtitleFetchRequest, SubtitleFetchResult, TrashAdapter, Transcript,
   WhisperAdapter, WhisperRequest, YtDlpAdapter, YtDlpInfo,
 } from './adapters.ts';
+export { FileExistsError, rgbToGrayThumbnail, SharpImageCodec, writeNewBinaryFile } from './images.ts';
 export { envValue, InvalidInstallRootError, resolveInstallRoot } from './config.ts';
 export { allocateWorkItem, ensureInstallLayout, safeVideoStem } from './layout.ts';
 export type { InstallLayout, LayoutFileSystem, WorkIdentity, WorkItem, WorkItemOptions } from './layout.ts';

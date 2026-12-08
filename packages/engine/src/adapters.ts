@@ -31,6 +31,21 @@ export type MediaProbe = Readonly<Record<string, unknown>>;
 export type AudioRequest = Readonly<Record<string, unknown>>;
 export type FrameStreamRequest = Readonly<Record<string, unknown>>;
 export type RawFrame = Readonly<Record<string, unknown>>;
+export type DecodedRgbImage = { width: number; height: number; rgb: Uint8Array };
+export type ImageInfo = { width: number; height: number; format: string };
+export type ResizeJpegRequest = {
+  input: Uint8Array;
+  width: number;
+  height: number;
+  quality?: number;
+};
+export type CompositeJpegLayer = { input: Uint8Array; left: number; top: number };
+export type CompositeJpegRequest = {
+  width: number;
+  height: number;
+  layers: readonly CompositeJpegLayer[];
+  quality?: number;
+};
 export type ExactFrameRequest = Readonly<Record<string, unknown>>;
 export type WhisperRequest = Readonly<Record<string, unknown>>;
 export type Transcript = Readonly<Record<string, unknown>>;
@@ -55,6 +70,15 @@ export interface FfmpegAdapter {
   extractAudio(request: AudioRequest): Promise<void>;
   streamRawFrames(request: FrameStreamRequest): AsyncIterable<RawFrame>;
   extractExactFrame(request: ExactFrameRequest): Promise<void>;
+}
+
+export interface ImageCodec {
+  decodeRgb(path: string): Promise<DecodedRgbImage>;
+  encodeRgbJpeg(image: DecodedRgbImage, quality: number): Promise<Uint8Array>;
+  inspect(path: string): Promise<ImageInfo>;
+  resizeJpeg(request: ResizeJpegRequest): Promise<Uint8Array>;
+  composeJpeg(request: CompositeJpegRequest): Promise<Uint8Array>;
+  rasterizeSvgPng(svg: string, width: number, height: number): Promise<Uint8Array>;
 }
 
 export interface WhisperAdapter {
