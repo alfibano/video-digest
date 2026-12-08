@@ -13,7 +13,13 @@ export type ProcessSpec = {
   timeoutMs?: number;
   signal?: AbortSignal;
 };
-export type ProcessResult = { exitCode: number | null; stdout: string; stderr: string };
+export type ProcessFailure = 'timeout' | 'aborted' | 'spawn';
+export type ProcessResult = {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  failure?: ProcessFailure;
+};
 export type YtDlpInfo = Readonly<Record<string, unknown>>;
 export type FetchRequest = Readonly<Record<string, unknown>>;
 export type FetchArtifacts = Readonly<Record<string, unknown>>;
