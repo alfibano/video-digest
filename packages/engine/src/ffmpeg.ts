@@ -35,14 +35,14 @@ export class FfmpegAdapterImpl implements FfmpegAdapter {
   }
 
   async probe(source: string): Promise<MediaProbe> {
-    const result = await this.runner.run(this.spec(['-hide_banner', '-i', source]));
+    const result = await this.runner.run(this.spec(['-hide_banner', '-protocol_whitelist', 'file', '-i', source]));
     const match = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(result.stderr);
     if (!match) throw new FfmpegError(`not a readable video: ${source}`);
     return { durationSeconds: Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]), hasAudio: /Audio:/.test(result.stderr) };
   }
 
   async extractAudio(request: AudioRequest): Promise<void> {
-    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', request.source, '-vn', '-af',
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-i', request.source, '-vn', '-af',
       'aresample=async=1:first_pts=0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', request.target];
     await this.runChecked(args, request);
   }
@@ -50,7 +50,7 @@ export class FfmpegAdapterImpl implements FfmpegAdapter {
   async *streamRawFrames(request: FrameStreamRequest): AsyncIterable<RawFrame> {
     validateFrameRequest(request);
     const rate = request.adaptive ? '1' : `1/${request.intervalSeconds}`;
-    const args = ['-hide_banner', '-loglevel', 'info', '-copyts', '-i', request.source, '-an', '-vf',
+    const args = ['-hide_banner', '-loglevel', 'info', '-copyts', '-protocol_whitelist', 'file', '-i', request.source, '-an', '-vf',
       `fps=${rate},scale=960:-2,format=rgb24,showinfo`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'];
     const spec = this.spec(args, request);
     const child = this.spawnProcess(this.command, args, spec);
@@ -82,6 +82,7 @@ export class FfmpegAdapterImpl implements FfmpegAdapter {
         const line = nextLine.value;
         const record = parseShowinfo(line);
         if (!record) continue;
+        validateShowinfoDimensions(record.width, record.height);
         const rgb = await Promise.race([raw.readExact(record.width * record.height * 3), interruptedPromise]);
         if (rgb.length !== record.width * record.height * 3) throw new FfmpegError(`ffmpeg returned an incomplete raw frame (${rgb.length} of ${record.width * record.height * 3} bytes)`);
         yield { ptsSeconds: record.ptsSeconds, width: record.width, height: record.height, rgb };
@@ -100,7 +101,7 @@ export class FfmpegAdapterImpl implements FfmpegAdapter {
 
   async extractExactFrame(request: ExactFrameRequest): Promise<void> {
     await this.runChecked(['-hide_banner', '-loglevel', 'error', '-y', '-ss', request.timeSeconds.toFixed(3),
-      '-i', request.source, '-frames:v', '1', '-q:v', '2', request.target], request);
+      '-protocol_whitelist', 'file', '-i', request.source, '-frames:v', '1', '-q:v', '2', request.target], request);
   }
 
   private async runChecked(args: string[], request: { signal?: AbortSignal; timeoutMs?: number }): Promise<void> {
@@ -115,9 +116,14 @@ export class FfmpegAdapterImpl implements FfmpegAdapter {
 }
 
 function parseShowinfo(line: string): { ptsSeconds: number; width: number; height: number } | undefined {
-  const match = /pts_time:([-+]?\d+(?:\.\d+)?).*?\bs:(\d+)x(\d+)/.exec(line);
+  const match = /^\[Parsed_showinfo_\d+ @ [^\]]+\] n:\s*\d+ .*?\bpts_time:([-+]?\d+(?:\.\d+)?).*?\bs:(\d+)x(\d+)/.exec(line);
   if (!match) return undefined;
   return { ptsSeconds: Number(match[1]), width: Number(match[2]), height: Number(match[3]) };
+}
+
+function validateShowinfoDimensions(width: number, height: number): void {
+  if (width !== 960) throw new FfmpegError(`ffmpeg showinfo width must match the 960 pixel scale target (received ${width})`);
+  if (height < 1 || height > 4096) throw new FfmpegError(`ffmpeg showinfo height must be between 1 and 4096 pixels (received ${height})`);
 }
 
 class RawByteReader {
