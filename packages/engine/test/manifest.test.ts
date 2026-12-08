@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildSourceIdentity } from '../src/identity.ts';
@@ -23,7 +23,9 @@ test('ManifestStore_BeginMoveAndRenameWorkRoot_ExpectedResume', async () => {
     const identity = await buildSourceIdentity(source, 'local');
     const store = await ManifestStore.open(workItem, identity);
     await store.complete('extract', { interval: 3 }, ['frames/frame-1.jpg']);
-    await rename(root, movedRoot);
+    // Copying the whole install to a new root reproduces a move without Windows rename locks (antivirus, indexer).
+    await cp(root, movedRoot, { recursive: true });
+    await rm(root, { recursive: true, force: true });
     const moved = { ...workItem, workDir: join(movedRoot, '_temp', 'work-id') };
     const movedIdentity = { ...identity, filename: 'renamed.mp4' };
     const resumed = await ManifestStore.open(moved, movedIdentity);
