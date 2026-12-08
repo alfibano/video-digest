@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { frameFilename, materializeFrames, selectFrames, selectExactFrameTimes } from '../src/frames.ts';
-import type { DecodedRgbImage, ImageCodec, RawFrame } from '../src/adapters.ts';
+import { exactFrameFilename, extractExactFrames, frameFilename, materializeFrames, selectFrames, selectExactFrameTimes } from '../src/frames.ts';
+import type { DecodedRgbImage, FfmpegAdapter, ImageCodec, RawFrame } from '../src/adapters.ts';
 import { createTempInstall } from './helpers/temp-install.ts';
 import { syntheticFrames, syntheticRawFrame, syntheticRawFrames } from './helpers/synthetic-media.ts';
 
@@ -75,6 +75,55 @@ test('selectExactFrameTimes_OutOfBounds_ExpectedSkipped', () => {
   // Assert
   assert.deepEqual(actual, [0, 2.5]);
 });
+
+test('exactFrameFilename_MillisecondTime_ExpectedAtName', () => {
+  assert.equal(exactFrameFilename(12.345), 'at_00h00m12s345.jpg');
+});
+
+test('exactFrameFilename_RoundingCarry_ExpectedNormalizedName', () => {
+  assert.equal(exactFrameFilename(1.9996), 'at_00h00m02s000.jpg');
+});
+
+test('extractExactFrames_OutOfBounds_ExpectedSkipped', async () => {
+  const install = await createTempInstall('exact-out-of-bounds');
+  const calls: number[] = [];
+  const ffmpeg = exactFrameAdapter(calls);
+  try {
+    const result = await extractExactFrames({ source: 'source.mp4', workDir: join(install.root, 'work'), times: [10], durationSeconds: 10 }, { ffmpeg });
+    assert.deepEqual(result, { paths: [], skippedTimes: [10] });
+    assert.deepEqual(calls, []);
+  } finally { await install.dispose(); }
+});
+
+test('extractExactFrames_DuplicateRoundedTime_ExpectedSingleArtifact', async () => {
+  const install = await createTempInstall('exact-deduplicate');
+  const calls: number[] = [];
+  try {
+    const result = await extractExactFrames({ source: 'source.mp4', workDir: join(install.root, 'work'), times: [1.0001, 1.0004], durationSeconds: 2 }, { ffmpeg: exactFrameAdapter(calls) });
+    assert.deepEqual(result.paths, ['at/at_00h00m01s000.jpg']);
+    assert.deepEqual(calls, [1.0001]);
+  } finally { await install.dispose(); }
+});
+
+test('extractExactFrames_ExistingTarget_ExpectedExit3AndPreservedBytes', async () => {
+  const install = await createTempInstall('exact-existing-target');
+  const workDir = join(install.root, 'work');
+  const target = join(workDir, 'at', 'at_00h00m01s000.jpg');
+  await mkdir(join(workDir, 'at'), { recursive: true });
+  await writeFile(target, Uint8Array.from([7, 8, 9]));
+  try {
+    await assert.rejects(extractExactFrames({ source: 'source.mp4', workDir, times: [1], durationSeconds: 2 }, { ffmpeg: exactFrameAdapter([]) }), { exitCode: 3 });
+    assert.deepEqual(await readFile(target), Buffer.from([7, 8, 9]));
+  } finally { await install.dispose(); }
+});
+
+function exactFrameAdapter(calls: number[]): FfmpegAdapter {
+  return {
+    probe: async () => ({ durationSeconds: 0, hasAudio: false }), extractAudio: async () => {},
+    streamRawFrames: async function* () {},
+    extractExactFrame: async ({ timeSeconds, target }) => { calls.push(timeSeconds); await writeFile(target, Uint8Array.from([1, 2, 3])); },
+  };
+}
 
 test('selectFrames_SelectedArtifacts_ExpectedWorkRelativePaths', async () => {
   // Arrange

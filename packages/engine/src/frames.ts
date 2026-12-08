@@ -1,6 +1,7 @@
-import { mkdir } from 'node:fs/promises';
+import { constants, copyFile, mkdir, unlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { relative, resolve, sep, join } from 'node:path';
-import type { ImageCodec, RawFrame } from './adapters.ts';
+import type { FfmpegAdapter, ImageCodec, RawFrame } from './adapters.ts';
 import { rgbToGrayThumbnail } from './images.ts';
 import { writeFrameJpeg } from './frame-io.ts';
 import { writeJsonText } from './text.ts';
@@ -31,6 +32,10 @@ export type MaterializeFramesRequest = {
 
 export type MaterializeFramesDependencies = { imageCodec: ImageCodec };
 export type FrameMaterializationResult = { frames: SelectedFrame[]; count: number };
+
+export type ExtractExactFramesRequest = { source: string; workDir: string; times: readonly number[]; durationSeconds: number };
+export type ExactFrameResult = { paths: string[]; skippedTimes: number[] };
+export type ExactFrameDependencies = { ffmpeg: Pick<FfmpegAdapter, 'extractExactFrame'> };
 
 export class FrameMaterializationError extends Error {
   readonly exitCode: 2 | 3;
@@ -69,6 +74,65 @@ export function selectFrames(
 export function selectExactFrameTimes(times: readonly number[], durationSeconds: number): number[] {
   if (!Number.isFinite(durationSeconds) || durationSeconds < 0) throw new RangeError('Video duration must be non-negative');
   return times.filter((seconds) => Number.isFinite(seconds) && seconds >= 0 && seconds < durationSeconds);
+}
+
+export function exactFrameFilename(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Exact frame time must be finite and non-negative');
+  const milliseconds = Math.round(seconds * 1000);
+  const hours = Math.floor(milliseconds / 3_600_000);
+  const minutes = Math.floor(milliseconds % 3_600_000 / 60_000);
+  const wholeSeconds = Math.floor(milliseconds % 60_000 / 1000);
+  const fraction = milliseconds % 1000;
+  return `at_${String(hours).padStart(2, '0')}h${String(minutes).padStart(2, '0')}m${String(wholeSeconds).padStart(2, '0')}s${String(fraction).padStart(3, '0')}.jpg`;
+}
+
+export async function extractExactFrames(request: ExtractExactFramesRequest, deps: ExactFrameDependencies): Promise<ExactFrameResult> {
+  validateExactRequest(request);
+  const workDir = resolve(request.workDir);
+  const atDir = join(workDir, 'at');
+  await mkdir(atDir, { recursive: true });
+  const unique = uniqueExactTargets(request.times, request.durationSeconds);
+  const paths: string[] = [];
+  for (const { seconds, filename } of unique.targets) {
+    await materializeExactFrame({ request, deps, atDir, seconds, filename });
+    paths.push(`at/${filename}`);
+  }
+  return { paths: paths.sort(), skippedTimes: unique.skipped };
+}
+
+function validateExactRequest(request: ExtractExactFramesRequest): void {
+  if (!Number.isFinite(request.durationSeconds) || request.durationSeconds < 0) throw new RangeError('Video duration must be finite and non-negative');
+  for (const seconds of request.times) if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Exact frame times must be finite and non-negative');
+}
+
+function uniqueExactTargets(times: readonly number[], durationSeconds: number): { targets: { seconds: number; filename: string }[]; skipped: number[] } {
+  const targets = new Map<number, { seconds: number; filename: string }>();
+  const skipped: number[] = [];
+  for (const seconds of times) {
+    if (seconds >= durationSeconds) { skipped.push(seconds); continue; }
+    const milliseconds = Math.round(seconds * 1000);
+    if (!targets.has(milliseconds)) targets.set(milliseconds, { seconds, filename: exactFrameFilename(seconds) });
+  }
+  return { targets: [...targets.values()].sort((first, second) => first.filename.localeCompare(second.filename)), skipped };
+}
+
+async function materializeExactFrame(options: { request: ExtractExactFramesRequest; deps: ExactFrameDependencies; atDir: string; seconds: number; filename: string }): Promise<void> {
+  const destination = join(options.atDir, options.filename);
+  const temporary = join(options.atDir, `.${randomUUID()}.tmp.jpg`);
+  try {
+    await options.deps.ffmpeg.extractExactFrame({ source: options.request.source, timeSeconds: options.seconds, target: temporary });
+    // Exclusive copy (not a hard link) also works on FAT/exFAT drives, which have no hard links.
+    await copyFile(temporary, destination, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (isAlreadyExists(error)) throw new FrameMaterializationError(`Refusing to overwrite an existing exact frame: ${options.filename}`, 3);
+    throw error;
+  } finally {
+    await unlink(temporary).catch(() => undefined);
+  }
+}
+
+function isAlreadyExists(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST';
 }
 
 class IncrementalFrameSelector {
