@@ -1,9 +1,20 @@
 import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { frameFilename, selectFrames, selectExactFrameTimes } from '../src/frames.ts';
+import { frameFilename, materializeFrames, selectFrames, selectExactFrameTimes } from '../src/frames.ts';
+import type { DecodedRgbImage, ImageCodec, RawFrame } from '../src/adapters.ts';
 import { createTempInstall } from './helpers/temp-install.ts';
-import { syntheticFrames } from './helpers/synthetic-media.ts';
+import { syntheticFrames, syntheticRawFrame, syntheticRawFrames } from './helpers/synthetic-media.ts';
+
+const fakeCodec: ImageCodec = {
+  decodeRgb: async () => ({ width: 1, height: 1, rgb: new Uint8Array(3) }),
+  encodeRgbJpeg: async (image: DecodedRgbImage, quality: number) => Uint8Array.from([quality, image.rgb[0] ?? 0]),
+  inspect: async () => ({ width: 1, height: 1, format: 'jpeg' }),
+  resizeJpeg: async () => new Uint8Array(),
+  composeJpeg: async () => new Uint8Array(),
+  rasterizeSvgPng: async () => new Uint8Array(),
+};
 
 test('frameFilename_MillisecondPts_ExpectedSortableName', () => {
   // Arrange / Act
@@ -81,4 +92,91 @@ test('selectFrames_SelectedArtifacts_ExpectedWorkRelativePaths', async () => {
   } finally {
     await install.dispose();
   }
+});
+
+test('materializeFrames_RawRgbStream_ExpectedQuality90JpegFiles', async () => {
+  const install = await createTempInstall('frame-materialize-quality');
+  try {
+    const workDir = join(install.root, 'work');
+    const actual = await materializeFrames({
+      frames: syntheticRawFrames([syntheticRawFrame(0, 31)]), workDir,
+      selection: { intervalSeconds: 1, mode: 'fixed', motionThreshold: 6, motionMarginSeconds: 0 },
+    }, { imageCodec: fakeCodec });
+    const bytes = await readFile(join(workDir, 'frames', 't000000.000.jpg'));
+    assert.equal(bytes[0], 90);
+    assert.deepEqual(actual.frames.map((frame) => frame.artifactPath), ['frames/t000000.000.jpg']);
+  } finally { await install.dispose(); }
+});
+
+test('materializeFrames_AdaptiveMotion_ExpectedGeneratedThumbnailDecisions', async () => {
+  const install = await createTempInstall('frame-materialize-adaptive');
+  try {
+    const actual = await materializeFrames({
+      frames: syntheticRawFrames([0, 1, 2, 3, 4, 5].map((pts, index) => syntheticRawFrame(pts, index < 3 ? 0 : 100))),
+      workDir: join(install.root, 'work'),
+      selection: { intervalSeconds: 5, mode: 'adaptive', motionThreshold: 6, motionMarginSeconds: 1 },
+    }, { imageCodec: fakeCodec });
+    assert.deepEqual(actual.frames.map((frame) => frame.ptsSeconds), [0, 2, 3, 4, 5]);
+  } finally { await install.dispose(); }
+});
+
+test('materializeFrames_FixedMode_ExpectedNoThumbnailDependency', async () => {
+  const install = await createTempInstall('frame-materialize-fixed');
+  try {
+    const actual = await materializeFrames({
+      frames: syntheticRawFrames([0, 1, 2, 3, 4].map((pts) => syntheticRawFrame(pts, pts))),
+      workDir: join(install.root, 'work'),
+      selection: { intervalSeconds: 2, mode: 'fixed', motionThreshold: 6, motionMarginSeconds: 0 },
+    }, { imageCodec: fakeCodec });
+    assert.deepEqual(actual.frames.map((frame) => frame.ptsSeconds), [0, 2, 4]);
+  } finally { await install.dispose(); }
+});
+
+test('materializeFrames_IncompleteRgb_ExpectedExit2', async () => {
+  const install = await createTempInstall('frame-materialize-incomplete');
+  try {
+    const broken: RawFrame = { ptsSeconds: 0, width: 2, height: 2, rgb: new Uint8Array(11) };
+    await assert.rejects(materializeFrames({ frames: syntheticRawFrames([broken]), workDir: join(install.root, 'work'),
+      selection: { intervalSeconds: 1, mode: 'fixed', motionThreshold: 6, motionMarginSeconds: 0 } },
+    { imageCodec: fakeCodec }), { exitCode: 2 });
+  } finally { await install.dispose(); }
+});
+
+test('materializeFrames_ExistingJpeg_ExpectedExit3WithoutOverwrite', async () => {
+  const install = await createTempInstall('frame-materialize-existing');
+  const workDir = join(install.root, 'work');
+  const frameDir = join(workDir, 'frames');
+  await mkdir(frameDir, { recursive: true });
+  const target = join(frameDir, 't000000.000.jpg');
+  await writeFile(target, Uint8Array.from([7, 8, 9]));
+  try {
+    await assert.rejects(materializeFrames({ frames: syntheticRawFrames([syntheticRawFrame(0, 1)]), workDir,
+      selection: { intervalSeconds: 1, mode: 'fixed', motionThreshold: 6, motionMarginSeconds: 0 } },
+    { imageCodec: fakeCodec }), { exitCode: 3 });
+    assert.deepEqual(await readFile(target), Buffer.from([7, 8, 9]));
+  } finally { await install.dispose(); }
+});
+
+test('materializeFrames_NameCollision_ExpectedExit3', async () => {
+  const install = await createTempInstall('frame-materialize-collision');
+  try {
+    const workDir = join(install.root, 'work');
+    await assert.rejects(materializeFrames({ frames: syntheticRawFrames([syntheticRawFrame(1.0001, 1), syntheticRawFrame(1.0002, 2)]),
+      workDir,
+      selection: { intervalSeconds: 0.00001, mode: 'fixed', motionThreshold: 6, motionMarginSeconds: 0 } },
+    { imageCodec: fakeCodec }), { exitCode: 3 });
+    assert.deepEqual(await readFile(join(workDir, 'frames', 't000001.000.jpg')), Buffer.from([90, 1]));
+  } finally { await install.dispose(); }
+});
+
+test('materializeFrames_Completed_ExpectedOrderedFramesJson', async () => {
+  const install = await createTempInstall('frame-materialize-json');
+  try {
+    const workDir = join(install.root, 'work');
+    await materializeFrames({ frames: syntheticRawFrames([0, 1, 2].map((pts) => syntheticRawFrame(pts, pts))), workDir,
+      selection: { intervalSeconds: 1, mode: 'fixed', motionThreshold: 6, motionMarginSeconds: 0 } },
+    { imageCodec: fakeCodec });
+    assert.deepEqual(JSON.parse(await readFile(join(workDir, 'frames.json'), 'utf8')),
+      { 't000000.000.jpg': 0, 't000001.000.jpg': 1, 't000002.000.jpg': 2 });
+  } finally { await install.dispose(); }
 });
