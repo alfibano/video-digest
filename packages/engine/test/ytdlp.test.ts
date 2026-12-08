@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ProcessYtDlpAdapter } from '../src/ytdlp.ts';
+import { ProcessYtDlpAdapter, YtDlpError } from '../src/ytdlp.ts';
 import { CapturingProcessRunner } from './helpers/fake-adapters.ts';
 
 test('ProcessYtDlpAdapter_Inspect_ExpectedSingleVideoJsonArguments', async () => {
@@ -11,7 +11,7 @@ test('ProcessYtDlpAdapter_Inspect_ExpectedSingleVideoJsonArguments', async () =>
   assert.equal(result.id, 'abc');
   assert.deepEqual(runner.calls[0]?.args, [
     '--dump-single-json', '--skip-download', '--no-warnings', '--no-playlist', '--quiet',
-    '--no-progress', '--restrict-filenames', 'https://example.test/watch?v=abc',
+    '--no-progress', '--restrict-filenames', '--', 'https://example.test/watch?v=abc',
   ]);
 });
 
@@ -28,7 +28,7 @@ test('ProcessYtDlpAdapter_Download_ExpectedSponsorBlockPostprocessorWithoutModif
     '--ffmpeg-location', 'C:/tools/ffmpeg.exe', '--js-runtimes', 'deno:C:/tools/deno.exe',
     '--merge-output-format', 'mp4', '-J', '--no-simulate', '-P', 'C:/my work',
     '-o', join('C:/my work', 'a.%(ext)s'), '--use-postprocessor', 'SponsorBlock:when=after_filter',
-    'https://example.test/v',
+    '--', 'https://example.test/v',
   ]);
   assert.ok(!runner.calls[0]?.args.includes('--no-progress'));
   assert.ok(!runner.calls[0]?.args.includes('--sponsorblock-remove'));
@@ -44,7 +44,7 @@ test('ProcessYtDlpAdapter_Subtitles_ExpectedSkipDownload', async () => {
     '--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download', '--no-simulate', '--write-subs',
     '--write-auto-subs', '--ignore-errors', '--sub-langs', 'fr,en', '-P', 'C:/work', '--quiet',
     '--no-progress', '--restrict-filenames', '--ffmpeg-location', 'C:/tools/ffmpeg.exe',
-    '--js-runtimes', 'node:C:/tools/node.exe', 'https://example.test/v',
+    '--js-runtimes', 'node:C:/tools/node.exe', '--', 'https://example.test/v',
   ]);
 });
 
@@ -55,7 +55,7 @@ test('ProcessYtDlpAdapter_Comments_ExpectedTopLevelLimit', async () => {
   assert.deepEqual(runner.calls[0]?.args, [
     '--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download', '--get-comments',
     '--extractor-args', 'youtube:comment_sort=top;max_comments=3,3,0,0,1', '--quiet',
-    '--no-progress', '--restrict-filenames', 'https://example.test/v',
+    '--no-progress', '--restrict-filenames', '--', 'https://example.test/v',
   ]);
 });
 
@@ -100,4 +100,33 @@ test('ProcessYtDlpAdapter_CredentialUrlFailure_ExpectedUrlRedactedFromError', as
     assert.ok(error.message.includes('[redacted URL]'));
     return true;
   });
+});
+
+test('ProcessYtDlpAdapter_AllCalls_ExpectedOptionTerminatorBeforeUrl', async () => {
+  // Arrange
+  const url = 'https://example.test/v';
+  const runner = new CapturingProcessRunner({ stdout: '{"id":"x"}' });
+  const adapter = new ProcessYtDlpAdapter('yt-dlp', runner);
+
+  // Act
+  await adapter.inspect(url);
+  await adapter.download({ url, destination: 'work', filenameStem: 'a', info: {} }, () => {});
+  await adapter.fetchSubtitles({ url, destination: 'work', languages: ['fr'], skipDownload: true });
+  await adapter.fetchComments({ url, limit: 1 });
+
+  // Assert
+  assert.deepEqual(runner.calls.map((call) => call.args.slice(-2)), Array(4).fill(['--', url]));
+});
+
+test('ProcessYtDlpAdapter_NonHttpUrl_ExpectedRefusedBeforeProcess', async () => {
+  // Arrange
+  const runner = new CapturingProcessRunner({ stdout: '{"id":"x"}' });
+  const adapter = new ProcessYtDlpAdapter('yt-dlp', runner);
+
+  // Act
+  const refusal = adapter.inspect('--exec=calc');
+
+  // Assert
+  await assert.rejects(refusal, YtDlpError);
+  assert.equal(runner.calls.length, 0);
 });

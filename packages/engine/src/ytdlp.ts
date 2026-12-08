@@ -23,8 +23,8 @@ export class ProcessYtDlpAdapter implements YtDlpAdapter {
   }
 
   async inspect(url: string): Promise<YtDlpInfo> {
-    const args = ['--dump-single-json', '--skip-download', '--no-warnings', '--no-playlist', ...this.commonArgs(false), url];
-    const result = await this.runner.run(this.spec(args));
+    const args = ['--dump-single-json', '--skip-download', '--no-warnings', '--no-playlist', ...this.commonArgs(false)];
+    const result = await this.runner.run(this.spec(args, url));
     return parseJson(result);
   }
 
@@ -36,8 +36,7 @@ export class ProcessYtDlpAdapter implements YtDlpAdapter {
     const args = ['--newline', '--no-warnings', '--no-playlist', ...this.commonArgs(true), '--merge-output-format', 'mp4',
       '-J', '--no-simulate', '-P', destination, '-o', join(destination, `${filenameStem}.%(ext)s`),
       '--use-postprocessor', 'SponsorBlock:when=after_filter'];
-    args.push(url);
-    const result = await this.runner.stream(this.spec(args), (event) => sink(progressEvent(event)));
+    const result = await this.runner.stream(this.spec(args, url), (event) => sink(progressEvent(event)));
     return { info: parseJson(result) };
   }
 
@@ -48,9 +47,8 @@ export class ProcessYtDlpAdapter implements YtDlpAdapter {
     if (!url || !destination) throw new YtDlpError('Invalid subtitle request');
     // -J implies --simulate, which would skip writing subtitle files; --no-simulate keeps Python's writesubtitles behaviour.
     const args = ['--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download', '--no-simulate', '--write-subs',
-      '--write-auto-subs', '--ignore-errors', '--sub-langs', languages.join(','), '-P', destination, url];
-    args.splice(args.length - 1, 0, ...this.commonArgs(false));
-    const info = await this.runJson(args);
+      '--write-auto-subs', '--ignore-errors', '--sub-langs', languages.join(','), '-P', destination, ...this.commonArgs(false)];
+    const info = await this.runJson(args, url);
     const subtitles = isRecord(info.requested_subtitles) ? info.requested_subtitles : {};
     return { savedLanguages: Object.keys(subtitles) };
   }
@@ -62,18 +60,19 @@ export class ProcessYtDlpAdapter implements YtDlpAdapter {
       throw new YtDlpError(`Comment limit must be between 0 and ${MAX_COMMENTS}`);
     }
     const args = ['--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download', '--get-comments',
-      '--extractor-args', `youtube:comment_sort=top;max_comments=${limit},${limit},0,0,1`, url];
-    args.splice(args.length - 1, 0, ...this.commonArgs(false));
-    const info = await this.runJson(args);
+      '--extractor-args', `youtube:comment_sort=top;max_comments=${limit},${limit},0,0,1`, ...this.commonArgs(false)];
+    const info = await this.runJson(args, url);
     return Array.isArray(info.comments) ? info.comments : [];
   }
 
-  private async runJson(args: string[]): Promise<Record<string, unknown>> {
-    return parseJson(await this.runner.run(this.spec(args)));
+  private async runJson(args: string[], url: string): Promise<Record<string, unknown>> {
+    return parseJson(await this.runner.run(this.spec(args, url)));
   }
 
-  private spec(args: string[]): ProcessSpec {
-    return { command: this.executable, args };
+  // The URL always follows `--` so a value starting with `-` can never be parsed as a yt-dlp option.
+  private spec(args: string[], url: string): ProcessSpec {
+    if (!isHttpUrl(url)) throw new YtDlpError('yt-dlp accepts only absolute http(s) URLs');
+    return { command: this.executable, args: [...args, '--', url] };
   }
 
   private commonArgs(download: boolean): string[] {
@@ -111,6 +110,15 @@ function progressEvent(event: { message: string; percent?: number; final?: boole
   }
   const match = event.message.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
   return match ? { message: 'FETCH', percent: Number(match[1]) } : { message: 'FETCH' };
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function stringField(value: unknown): string | undefined { return typeof value === 'string' && value ? value : undefined; }
