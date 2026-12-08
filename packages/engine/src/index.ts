@@ -18,6 +18,8 @@ export { decodeUtf8Text, encodeLfUtf8, InvalidTextError, readJsonText, writeJson
 export { ProgressWriter } from './progress.ts';
 export type { ProgressWriterOptions } from './progress.ts';
 export { InvalidRawFrameError, writeFrameJpeg } from './frame-io.ts';
+export { buildContactSheets, selectKeyFrames } from './keyframes.ts';
+export type { ContactSheetIndex, ContactSheetRequest, KeySheetEntry } from './keyframes.ts';
 export { exactFrameFilename, extractExactFrames, frameFilename, materializeFrames, selectExactFrameTimes, selectFrames, FrameMaterializationError } from './frames.ts';
 export type { ExactFrameDependencies, ExactFrameResult, ExtractExactFramesRequest, FrameMaterializationResult, FrameSample, FrameSelectionOptions, MaterializeFramesDependencies, MaterializeFramesRequest, SelectedFrame } from './frames.ts';
 export { resolveTool } from './tools.ts';

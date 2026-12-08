@@ -9,5 +9,7 @@ export default tseslint.config(
   {
     files: ['**/*.{ts,mjs,js}'],
     languageOptions: { globals: { ...globals.node } },
+    // Fakes implementing adapter interfaces may ignore parameters; `_` marks that intent.
+    rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }] },
   },
 );

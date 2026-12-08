@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { rgbToGrayThumbnail, writeNewBinaryFile } from '../src/images.ts';
+import { resampleGray, rgbToGray, rgbToGrayThumbnail, writeNewBinaryFile } from '../src/images.ts';
 import { createTempInstall } from './helpers/temp-install.ts';
 
 test('rgbToGrayThumbnail_PrimaryColors_ExpectedPillowRounding', () => {
@@ -58,6 +58,30 @@ test('rgbToGrayThumbnail_RealFrameScale_ExpectedPythonGoldenBytes', async () => 
   assert.deepEqual(actual, Uint8Array.from(expected));
 });
 
+test('resampleGray_DefaultBicubic_ExpectedPythonGoldenBytes', async () => {
+  // Arrange
+  const raw = patternedRgb(960, 540);
+  const expected = await readFile(new URL('./fixtures/thumbnail-bicubic-960x540-python.bin', import.meta.url));
+
+  // Act
+  const actual = resampleGray(rgbToGray(raw, 960, 540), { width: 960, height: 540 }, { width: 64, height: 36 }, 'bicubic');
+
+  // Assert
+  assert.deepEqual(actual, Uint8Array.from(expected));
+});
+
+test('resampleGray_DefaultBicubicNonIntegerScale_ExpectedPythonGoldenBytes', async () => {
+  // Arrange
+  const raw = patternedRgb(65, 37);
+  const expected = await readFile(new URL('./fixtures/thumbnail-bicubic-65x37-python.bin', import.meta.url));
+
+  // Act
+  const actual = resampleGray(rgbToGray(raw, 65, 37), { width: 65, height: 37 }, { width: 64, height: 36 }, 'bicubic');
+
+  // Assert
+  assert.deepEqual(actual, Uint8Array.from(expected));
+});
+
 test('rgbToGrayThumbnail_InvalidLength_ExpectedExit2', () => {
   // Arrange / Act / Assert
   assert.throws(() => rgbToGrayThumbnail(new Uint8Array(8), 2, 2), { name: 'RangeError' });
@@ -81,3 +105,9 @@ test('writeNewBinaryFile_ExistingTarget_ExpectedExit3AndPreservedBytes', async (
     await install.dispose();
   }
 });
+
+function patternedRgb(width: number, height: number): Uint8Array {
+  return Uint8Array.from(Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) => [
+    (17 * x + 13 * y) % 256, (7 * x + 29 * y) % 256, (31 * x + 3 * y) % 256,
+  ])).flat(2));
+}
