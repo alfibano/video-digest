@@ -13,7 +13,10 @@ import { createTempInstall } from './helpers/temp-install.ts';
 const videoInfo: YtDlpInfo = {
   id: 'abc123', title: 'Une vidéo avec accents', extractor_key: 'Youtube', language: 'fr-FR',
   creator: 'Author', width: 1920, height: 1080, upload_date: '20251204',
-  sponsorblock_chapters: [{ start_time: 12, end_time: 30, category: 'sponsor' }],
+  sponsorblock_chapters: [
+    { start_time: 12, end_time: 30, category: 'sponsor' },
+    { start_time: 31, end_time: 32, category: 'poi_highlight' },
+  ],
 };
 
 test('normalizeMetadata_Projection_ExpectedStableFields', () => {
@@ -68,7 +71,8 @@ test('fetchVideo_SubtitleFailure_ExpectedBestEffortFetchAndSponsorMarksWithoutRe
     ]);
     if (!('value' in result)) assert.fail(result.error);
     assert.deepEqual(result.value.subtitles.missing, ['fr-FR', 'fr', 'fr-orig', 'en']);
-    assert.deepEqual(JSON.parse(await readFile(join(temp, 'sponsorblock.json'), 'utf8')), videoInfo.sponsorblock_chapters);
+    assert.deepEqual(JSON.parse(await readFile(join(temp, 'sponsorblock.json'), 'utf8')),
+      [{ start_time: 12, end_time: 30, category: 'sponsor' }]);
   } finally { await install.dispose(); }
 });
 

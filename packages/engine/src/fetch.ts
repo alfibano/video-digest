@@ -119,6 +119,7 @@ async function fileExists(path: string): Promise<boolean> {
 const SPONSOR_BLOCK_CATEGORIES = [
   'sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'music_offtopic', 'filler',
 ];
+const SPONSOR_BLOCK_CATEGORY_SET = new Set(SPONSOR_BLOCK_CATEGORIES);
 
 export async function fetchVideo(
   request: FetchVideoRequest,
@@ -223,7 +224,7 @@ async function saveFetchArtifacts(input: SaveFetchInput): Promise<StageResult<Fe
   const { deps, info, videoId, filenameStem, subtitles, params } = input;
   const metadataPath = join(deps.workDir, 'metadata.json');
   const sponsorBlockPath = join(deps.workDir, 'sponsorblock.json');
-  const sponsorChapters = Array.isArray(info.sponsorblock_chapters) ? info.sponsorblock_chapters : [];
+  const sponsorChapters = sponsorBlockChapters(info.sponsorblock_chapters);
   try {
     await writeJsonText(metadataPath, normalizeMetadata(info));
     await writeJsonText(sponsorBlockPath, sponsorChapters);
@@ -233,6 +234,12 @@ async function saveFetchArtifacts(input: SaveFetchInput): Promise<StageResult<Fe
     exitCode: 0,
     value: { videoId, filenameStem, metadataPath, sponsorBlockPath, subtitles },
   };
+}
+
+function sponsorBlockChapters(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((chapter: unknown) => isRecord(chapter) &&
+    typeof chapter.category === 'string' && SPONSOR_BLOCK_CATEGORY_SET.has(chapter.category));
 }
 
 function unsupportedReason(info: YtDlpInfo): string | undefined {

@@ -21,6 +21,8 @@ export type { VideoMetadata } from './metadata.ts';
 export { defaultSubtitleLanguages, fetchVideo } from './fetch.ts';
 export type { FetchResult, FetchVideoDependencies, FetchVideoRequest, StageResult } from './fetch.ts';
 export { NodeProcessRunner } from './process.ts';
+export { ProcessYtDlpAdapter, YtDlpError } from './ytdlp.ts';
+export type { YtDlpAdapterOptions } from './ytdlp.ts';
 export { requiresRemoteAiConsent, resolveAiSelection } from './correction/selection.ts';
 export { resolveCorrectionSettings, resolveProvider, readySettings, sdkLocality, hostProviderConflicts, consentRequired, correctionSkipReason, providerDefaultModel } from './correction/selection.ts';
 export { resolveHostModel, modelSibling, MODEL_FAMILIES, LOCAL_PROVIDERS } from './correction/host-models.ts';
