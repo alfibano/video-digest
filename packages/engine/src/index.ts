@@ -7,11 +7,17 @@ export type {
   WhisperAdapter, WhisperRequest, YtDlpAdapter, YtDlpInfo,
 } from './adapters.ts';
 export { envValue, InvalidInstallRootError, resolveInstallRoot } from './config.ts';
-export { allocateWorkItem, ensureInstallLayout } from './layout.ts';
+export { allocateWorkItem, ensureInstallLayout, safeVideoStem } from './layout.ts';
 export type { InstallLayout, LayoutFileSystem, WorkIdentity, WorkItem, WorkItemOptions } from './layout.ts';
+export { buildSourceIdentity, urlSourceIdentity } from './identity.ts';
+export type { LocalSourceIdentity, SourceIdentity, UrlSourceIdentity } from './identity.ts';
 export { decodeUtf8Text, encodeLfUtf8, InvalidTextError, readJsonText, writeJsonText } from './text.ts';
 export { ProgressWriter } from './progress.ts';
 export type { ProgressWriterOptions } from './progress.ts';
 export { resolveTool } from './tools.ts';
 export type { ResolvedTool, ToolLookupRunner } from './tools.ts';
+export { normalizeMetadata } from './metadata.ts';
+export type { VideoMetadata } from './metadata.ts';
+export { defaultSubtitleLanguages, fetchVideo } from './fetch.ts';
+export type { FetchResult, FetchVideoDependencies, FetchVideoRequest, StageResult } from './fetch.ts';
 export { NodeProcessRunner } from './process.ts';

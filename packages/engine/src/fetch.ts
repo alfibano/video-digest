@@ -1,0 +1,194 @@
+import { join } from 'node:path';
+import type { FetchArtifacts, FetchRequest, YtDlpAdapter, YtDlpInfo } from './adapters.ts';
+import { safeVideoStem } from './layout.ts';
+import type { ManifestStore } from './manifest.ts';
+import { normalizeMetadata } from './metadata.ts';
+import { writeJsonText } from './text.ts';
+
+export type StageResult<T> =
+  | { exitCode: 0; value: T }
+  | { exitCode: 1 | 2 | 3 | 4; error: string };
+
+export type FetchResult = {
+  videoId: string;
+  filenameStem: string;
+  metadataPath: string;
+  sponsorBlockPath: string;
+  subtitles: { requested: string[]; saved: string[]; missing: string[] };
+};
+
+export type FetchVideoRequest = { url: string; subtitleLanguages?: readonly string[] };
+export type FetchVideoDependencies = {
+  ytdlp: YtDlpAdapter;
+  workDir: string;
+  manifest: ManifestStore;
+};
+
+const SPONSOR_BLOCK_CATEGORIES = [
+  'sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'music_offtopic', 'filler',
+];
+
+export async function fetchVideo(
+  request: FetchVideoRequest,
+  deps: FetchVideoDependencies,
+): Promise<StageResult<FetchResult>> {
+  if (!isHttpUrl(request.url)) return { exitCode: 2, error: 'Fetch requires an absolute HTTP URL' };
+  let info: YtDlpInfo;
+  try { info = await deps.ytdlp.inspect(request.url); } catch (error: unknown) {
+    return failure(error);
+  }
+  const refusal = unsupportedReason(info);
+  if (refusal) return { exitCode: 3, error: refusal };
+  return fetchInspectedVideo(request, deps, info);
+}
+
+export function defaultSubtitleLanguages(info: YtDlpInfo): string[] {
+  const language = info.language || info.language_code;
+  if (typeof language !== 'string' || !language) return ['en'];
+  const base = language.split('-', 1)[0] ?? language;
+  return orderedUnique([language, base, `${base}-orig`, 'en']);
+}
+
+async function fetchInspectedVideo(
+  request: FetchVideoRequest,
+  deps: FetchVideoDependencies,
+  info: YtDlpInfo,
+): Promise<StageResult<FetchResult>> {
+  const videoId = stringValue(info.id);
+  if (!videoId) return { exitCode: 2, error: 'yt-dlp did not return a video identifier' };
+  const title = stringValue(info.title) ?? '';
+  const filenameStem = safeVideoStem(title, videoId);
+  const languages = request.subtitleLanguages ? orderedUnique([...request.subtitleLanguages]) : defaultSubtitleLanguages(info);
+  let decision: { resume: boolean };
+  const params = { subtitleLanguages: languages };
+  try { decision = await deps.manifest.begin('fetch', params); }
+  catch (error: unknown) { return failure(error); }
+  let fetchedInfo = info;
+  if (!decision.resume) {
+    const downloaded = await downloadVideo({
+      adapter: deps.ytdlp, url: request.url, destination: deps.workDir, filenameStem, info,
+    });
+    if (downloaded.exitCode !== 0) return downloaded;
+    fetchedInfo = downloadedInfo(downloaded.value, info);
+  }
+  const subtitles = await fetchSubtitleBestEffort(deps.ytdlp, request.url, deps.workDir, languages);
+  return saveFetchArtifacts({
+    deps, info: fetchedInfo, videoId, filenameStem, subtitles, params,
+  });
+}
+
+type DownloadInput = {
+  adapter: YtDlpAdapter;
+  url: string;
+  destination: string;
+  filenameStem: string;
+  info: YtDlpInfo;
+};
+
+async function downloadVideo(input: DownloadInput): Promise<StageResult<FetchArtifacts>> {
+  try {
+    const request: FetchRequest = {
+      url: input.url, destination: input.destination, filenameStem: input.filenameStem, info: input.info,
+      sponsorBlockCategories: SPONSOR_BLOCK_CATEGORIES,
+      removeSponsorSegments: false,
+    };
+    const artifacts = await input.adapter.download(request, () => {});
+    return { exitCode: 0, value: artifacts };
+  } catch (error: unknown) { return failure(error); }
+}
+
+function downloadedInfo(artifacts: FetchArtifacts, fallback: YtDlpInfo): YtDlpInfo {
+  return isInfo(artifacts.info) ? artifacts.info : fallback;
+}
+
+function isInfo(value: unknown): value is YtDlpInfo {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function fetchSubtitleBestEffort(
+  adapter: YtDlpAdapter,
+  url: string,
+  destination: string,
+  languages: string[],
+): Promise<{ requested: string[]; saved: string[]; missing: string[] }> {
+  try {
+    const result = await adapter.fetchSubtitles({ url, destination, languages, skipDownload: true });
+    const saved = stringList(result.savedLanguages).filter((language) => languages.some((item) => item.toLowerCase() === language.toLowerCase()));
+    return subtitleStatus(languages, orderedUnique(saved));
+  } catch { return subtitleStatus(languages, []); }
+}
+
+type SaveFetchInput = {
+  deps: FetchVideoDependencies;
+  info: YtDlpInfo;
+  videoId: string;
+  filenameStem: string;
+  subtitles: FetchResult['subtitles'];
+  params: { subtitleLanguages: string[] };
+};
+
+async function saveFetchArtifacts(input: SaveFetchInput): Promise<StageResult<FetchResult>> {
+  const { deps, info, videoId, filenameStem, subtitles, params } = input;
+  const metadataPath = join(deps.workDir, 'metadata.json');
+  const sponsorBlockPath = join(deps.workDir, 'sponsorblock.json');
+  const sponsorChapters = Array.isArray(info.sponsorblock_chapters) ? info.sponsorblock_chapters : [];
+  try {
+    await writeJsonText(metadataPath, normalizeMetadata(info));
+    await writeJsonText(sponsorBlockPath, sponsorChapters);
+    await deps.manifest.complete('fetch', params, ['metadata.json', 'sponsorblock.json']);
+  } catch (error: unknown) { return failure(error); }
+  return {
+    exitCode: 0,
+    value: { videoId, filenameStem, metadataPath, sponsorBlockPath, subtitles },
+  };
+}
+
+function unsupportedReason(info: YtDlpInfo): string | undefined {
+  if (info._type === 'playlist' || info._type === 'multi_video' || Object.hasOwn(info, 'entries')) {
+    return 'Playlists and multi-video URLs are not supported';
+  }
+  if (info.is_live || info.live_status === 'is_live' || info.live_status === 'is_upcoming') {
+    return 'Live and upcoming broadcasts are not supported';
+  }
+  return undefined;
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch { return false; }
+}
+
+function orderedUnique(values: string[]): string[] {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const key = value.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function subtitleStatus(requested: string[], saved: string[]): FetchResult['subtitles'] {
+  return { requested, saved, missing: requested.filter((language) => !saved.some((item) => item.toLowerCase() === language.toLowerCase())) };
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function failure(error: unknown, fallback: 1 | 2 | 3 | 4 = 1): StageResult<never> {
+  const exitCode = errorCode(error) ?? fallback;
+  return { exitCode, error: error instanceof Error ? error.message : 'Fetch failed' };
+}
+
+function errorCode(error: unknown): 1 | 2 | 3 | 4 | undefined {
+  if (typeof error !== 'object' || error === null || !('exitCode' in error)) return undefined;
+  const code = error.exitCode;
+  return code === 1 || code === 2 || code === 3 || code === 4 ? code : undefined;
+}

@@ -67,3 +67,24 @@ test('safeVideoStem_EmptyTitle_ExpectedVideoPrefix', () => {
 test('safeVideoStem_UnsafeId_ExpectedUnderscored', () => {
   assert.equal(safeVideoStem('Title', 'abc-12 /x'), 'title_abc_12__x');
 });
+
+test('safeVideoStem_PythonCases_ExpectedExactBoundedAsciiNames', () => {
+  const examples = [
+    ['Avez-vous des électrons qui se trouvent dans les noyaux de vos atomes au moment où on se parle ?', 'Nim6yyD4QzI', 'avez_vous_des_electrons_qui_se_trouvent_Nim6yyD4QzI'],
+    ['éèê', 'AbC-123', 'eee_AbC_123'],
+    ['', 'Nim6yyD4QzI', 'video_Nim6yyD4QzI'],
+    ['Title', 'abc-def', 'title_abc_def'],
+    ['word '.repeat(40), 'Nim6yyD4QzI', 'word_word_word_word_word_word_word_word_Nim6yyD4QzI'],
+  ] as const;
+  for (const [title, videoId, expected] of examples) {
+    const stem = safeVideoStem(title, videoId);
+    assert.equal(stem, expected);
+    assert.ok(stem.length <= 60);
+    assert.match(stem, /^[A-Za-z0-9_]+$/);
+  }
+});
+
+test('safeVideoStem_LongId_ExpectedIdPreserved', () => {
+  const id = 'a'.repeat(25);
+  assert.equal(safeVideoStem('Title', id), `title_${id}`);
+});
