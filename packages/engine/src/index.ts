@@ -27,6 +27,8 @@ export type { VideoMetadata } from './metadata.ts';
 export { defaultSubtitleLanguages, fetchVideo } from './fetch.ts';
 export type { FetchResult, FetchVideoDependencies, FetchVideoRequest, StageResult } from './fetch.ts';
 export { NodeProcessRunner } from './process.ts';
+export { FfmpegAdapterImpl, FfmpegError } from './ffmpeg.ts';
+export type { FfmpegAdapterOptions } from './ffmpeg.ts';
 export { ProcessYtDlpAdapter, YtDlpError } from './ytdlp.ts';
 export type { YtDlpAdapterOptions } from './ytdlp.ts';
 export { requiresRemoteAiConsent, resolveAiSelection } from './correction/selection.ts';

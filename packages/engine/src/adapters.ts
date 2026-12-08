@@ -27,9 +27,11 @@ export type SubtitleFetchRequest = Readonly<Record<string, unknown>>;
 export type SubtitleFetchResult = Readonly<Record<string, unknown>>;
 export type CommentFetchRequest = Readonly<Record<string, unknown>>;
 export type SanitizedComment = Readonly<Record<string, unknown>>;
-export type MediaProbe = Readonly<Record<string, unknown>>;
-export type AudioRequest = Readonly<Record<string, unknown>>;
-export type FrameStreamRequest = Readonly<Record<string, unknown>>;
+export type MediaProbe = { durationSeconds: number; hasAudio: boolean };
+export type AudioRequest = { source: string; target: string; signal?: AbortSignal; timeoutMs?: number };
+export type FrameStreamRequest = {
+  source: string; intervalSeconds: number; adaptive: boolean; signal?: AbortSignal; timeoutMs?: number;
+};
 export type RawFrame = { ptsSeconds: number; width: number; height: number; rgb: Uint8Array };
 export type DecodedRgbImage = { width: number; height: number; rgb: Uint8Array };
 export type ImageInfo = { width: number; height: number; format: string };
@@ -46,7 +48,7 @@ export type CompositeJpegRequest = {
   layers: readonly CompositeJpegLayer[];
   quality?: number;
 };
-export type ExactFrameRequest = Readonly<Record<string, unknown>>;
+export type ExactFrameRequest = { source: string; timeSeconds: number; target: string; signal?: AbortSignal; timeoutMs?: number };
 export type WhisperRequest = Readonly<Record<string, unknown>>;
 export type Transcript = Readonly<Record<string, unknown>>;
 export type OcrLine = Readonly<Record<string, unknown>>;

@@ -53,7 +53,7 @@ function collectProcessResult(
   const stop = (reason: NonNullable<ProcessResult['failure']>) => {
     if (failure) return;
     failure = reason;
-    termination = terminateTree(child);
+    termination = terminateChildTree(child);
   };
   const abort = () => stop('aborted');
   const removeAbort = () => spec.signal?.removeEventListener('abort', abort);
@@ -103,7 +103,7 @@ function reportLines(text: string, sink: ProgressSink): void {
   for (const line of text.split(/\r?\n/).filter(Boolean)) sink({ message: line });
 }
 
-async function terminateTree(child: ChildProcess): Promise<void> {
+export async function terminateChildTree(child: ChildProcess): Promise<void> {
   if (child.pid === undefined) return;
   if (process.platform === 'win32') {
     const treeTerminated = await terminateWindowsTree(child.pid);
